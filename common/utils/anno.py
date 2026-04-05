@@ -30,10 +30,16 @@ from loguru import logger
 
 from common.utils.dslr import crop_undistorted_dslr_image
 
-from scannetpp.common.utils.colmap import camera_to_intrinsic, get_camera_images_poses
-from scannetpp.common.utils.dslr import compute_undistort_intrinsic, get_undistort_maps
-from scannetpp.common.utils.rasterize import undistort_rasterization, upsample_rasterization
-from scannetpp.common.file_io import write_json, load_json
+try:
+    from scannetpp.common.utils.colmap import camera_to_intrinsic, get_camera_images_poses
+    from scannetpp.common.utils.dslr import compute_undistort_intrinsic, get_undistort_maps
+    from scannetpp.common.utils.rasterize import undistort_rasterization, upsample_rasterization
+    from scannetpp.common.file_io import write_json, load_json
+except ImportError:
+    from common.utils.colmap import camera_to_intrinsic, get_camera_images_poses
+    from common.utils.dslr import compute_undistort_intrinsic, get_undistort_maps
+    from common.utils.rasterize import undistort_rasterization, upsample_rasterization
+    from common.file_io import write_json, load_json
 
 def get_obj_visibility(obj_id, img_name, visibility_data):
     '''
@@ -118,7 +124,7 @@ def get_visiblity_from_cache(scene, cache_dir, image_type,
     if cached_path.exists():
         print(f'Loading visibility data from cache: {cached_path}')
         visiblity_data = load_json(cached_path)
-    else:
+    else: 
         if anno is None:
             anno = load_anno_wrapper(scene)
         visiblity_data = compute_visiblity(scene, anno, image_type, 

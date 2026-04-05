@@ -8,7 +8,7 @@ from omegaconf import DictConfig
 from pathlib import Path
 import hydra
 from omegaconf import DictConfig
-
+import os
 from tqdm import tqdm
 import open3d as o3d
 import torch
@@ -26,13 +26,37 @@ from common.utils.rasterize import get_fisheye_cameras_batch, prep_pt3d_inputs, 
 from common.utils.rasterize import rasterize_mesh_nvdiffrast
 
 
+def _passes_visibility_thresholds(cfg: DictConfig, visibility_data, image_name: str, obj_id: int) -> bool:
+    """Return True when object/image pair satisfies visibility thresholds."""
+    image_data = visibility_data.get('images', {}).get(image_name)
+    if image_data is None:
+        return False
+    obj_data = image_data.get('objects', {}).get(str(obj_id))
+    if obj_data is None:
+        return False
+
+    if obj_data.get('visible_vertices_frac', 0) < cfg.obj_visible_thresh:
+        return False
+    if obj_data.get('visible_pixels_frac', 0) < cfg.obj_pixel_thresh:
+        return False
+    if obj_data.get('num_visible_pixels', 0) < cfg.obj_pixel_count_thresh:
+        return False
+    return True
+
+
 @hydra.main(version_base=None, config_path="../configs", config_name='semantics_2d')
 def main(cfg : DictConfig) -> None:
     print('Config:', cfg)
 
     # get scene list
-    scene_list = read_txt_list(cfg.scene_list_file)
-    print('Scenes in list:', len(scene_list))
+    scene_list = []
+    if cfg.scene_list_file is not None:
+        scene_list = read_txt_list(cfg.scene_list_file)
+        print('Scenes in list:', len(scene_list))
+
+    if len(scene_list) == 0:
+        print("No scenes to process are specified in the config file. Process all.")
+        scene_list = os.listdir(cfg.data_root)
 
     if cfg.get('filter_scenes'):
         scene_list = [s for s in scene_list if s in cfg.filter_scenes]
@@ -77,10 +101,10 @@ def main(cfg : DictConfig) -> None:
         print(f'Num semantic classes: {len(semantic_classes)}')
 
     filter_objkeys = None
-    if cfg.filter_objkeys_list_file:
-        # list of (sceneid, objid) tuples
-        filter_objkeys = load_json(cfg.filter_objkeys_list_file)
-        filter_objkeys = [tuple(key) for key in filter_objkeys]
+    # if cfg.filter_objkeys_list_file:
+    #     # list of (sceneid, objid) tuples
+    #     filter_objkeys = load_json(cfg.filter_objkeys_list_file)
+    #     filter_objkeys = [tuple(key) for key in filter_objkeys]
 
     # go through scenes
     for scene_id in tqdm(scene_list, desc='scene'):
@@ -121,7 +145,7 @@ def main(cfg : DictConfig) -> None:
             subsample_factor = 1
         else:
             subsample_factor = cfg.subsample_factor
-        colmap_camera, image_list, poses, distort_params_orig = get_camera_images_poses(scene, subsample_factor, cfg.image_type)
+        colmap_camera, image_list, poses, distort_params_orig = get_camera_images_poses(scene, subsample_factor, cfg.image_type, max_images=200) # WARNING: hardcoded
         if cfg.get('filter_images'):
             keep_img_ndx = [i for i, img_name in enumerate(image_list) if img_name in cfg.filter_images]
             image_list = [image_list[i] for i in keep_img_ndx]
@@ -186,6 +210,8 @@ def main(cfg : DictConfig) -> None:
             continue
 
         # go through list of images
+        image_list = sorted(image_list)
+        
         for image_ndx, image_name in enumerate(tqdm(image_list, desc='image', leave=False)):
             if cfg.get('filter_images') and image_name not in cfg.filter_images:
                 continue
@@ -255,22 +281,29 @@ def main(cfg : DictConfig) -> None:
             # get object IDs on image
             pix_obj_ids = get_vtx_prop_on_2d(pix_to_face, vtx_obj_ids, mesh_faces_np)
 
+            # filter visible pixels < 400 objects
+            labels, counts = np.unique(pix_obj_ids, return_counts=True)
+            valid_obj_ids = labels[counts >= cfg.obj_pixel_count_thresh]
+            pix_obj_ids = np.where(np.isin(pix_obj_ids, valid_obj_ids), pix_obj_ids, -1)
+
             if cfg.get('filter_obj_ids'):
                 pix_obj_ids = np.where(np.isin(pix_obj_ids, cfg.filter_obj_ids), pix_obj_ids, -1)
 
             if cfg.viz_obj_ids: # save viz to file
-                out_path = viz_obj_ids_dir / scene_id / f'{image_name}.jpg'
+                out_path = viz_obj_ids_dir / scene_id / f'{image_name}_viz_obj_ids.jpg'
+                print("[INFO] Saving viz obj ids to ", out_path)
                 viz_ids(img, pix_obj_ids, out_path)
 
             if cfg.viz_obj_ids_txt:
                 # viz obj ids in different colors and write the obj id in the center of the bbox of the object
-                out_path = viz_obj_ids_txt_dir / scene_id / f'{image_name}.jpg'
+                out_path = viz_obj_ids_txt_dir / scene_id / f'{image_name}_viz_obj_ids_txt.jpg'
+                print("[INFO] Saving viz obj ids txt to ", out_path)
                 viz_obj_ids_txt(img, pix_obj_ids, out_path)
 
             if cfg.save_objid_gt_2d: # save obj ids to pth file
                 out_path = objid_gt_2d_dir / scene_id / f'{image_name}.pth'
                 out_path.parent.mkdir(parents=True, exist_ok=True)
-                torch.save(pix_obj_ids, out_path)
+                torch.save(pix_obj_ids, out_path) # instance label for each pixel
 
             if cfg.image_type == 'dslr' and cfg.save_undistorted_images:
                 out_path = undistorted_dir / scene_id / f'{image_name}.jpg'
@@ -328,6 +361,10 @@ def main(cfg : DictConfig) -> None:
                         if visibility_data['images'][image_name]['objects'][str(obj_id)].get('visible_pixels_frac', 0) < cfg.obj_pixel_thresh:
                             continue
 
+                        # if visibility_data['images'][image_name]['objects'][str(obj_id)].get('num_visible_pixels', 0) < cfg.obj_pixel_count_thresh:
+                        #     continue
+                        # check if obj occupies enough pixels   
+                        
                         # if visibility_data['images'][image_name]['objects'][str(obj_id)].get('zbuf_min', 9999) > cfg.obj_dist_thresh:
                         #     # object is too far away from camera
                         #     continue

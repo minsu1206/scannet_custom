@@ -547,7 +547,7 @@ def get_camera_intrinsics(scene, image_type):
 
     return colmap_camera, distort_params
 
-def get_camera_images_poses(scene, subsample_factor=1, image_type='dslr'):
+def get_camera_images_poses(scene, subsample_factor=1, image_type='dslr', max_images=-1):
     # this has all the camera info and image list with poses
     colmap_dir = scene.iphone_colmap_dir if image_type == 'iphone' else scene.dslr_colmap_dir
 
@@ -563,7 +563,11 @@ def get_camera_images_poses(scene, subsample_factor=1, image_type='dslr'):
     # sort by id and get list of objects
     all_extrinsics = [all_extrinsics[k] for k in sorted(all_extrinsics.keys())]
     # subsample with cfg.subsample_factor
-    subsampled_extrinsics = all_extrinsics[::subsample_factor]
+    if max_images > 0:
+        index = np.linspace(0, len(all_extrinsics) - 1, max_images, dtype=int)
+        subsampled_extrinsics = [all_extrinsics[i] for i in index]
+    else:
+        subsampled_extrinsics = all_extrinsics[::subsample_factor]
     image_names = [e.name for e in subsampled_extrinsics]
     poses = [e.to_transform_mat() for e in subsampled_extrinsics]
 
