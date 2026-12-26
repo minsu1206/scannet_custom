@@ -1,7 +1,8 @@
 ############### input data #################
 # release data downloaded to disk
 data_root: /workspace/dataset/scannetpp_relationfield_benchmark/data
-scene_list_file: ./test.txt
+# text file with one scene id per line (required), e.g. scene_list_file=scenes.txt
+scene_list_file: ???
 rasterout_dir: null
 visiblity_cache_dir: /workspace/dataset/scannetpp_relationfield_benchmark/cache
 filter_scenes: []
