@@ -145,7 +145,7 @@ def main(cfg : DictConfig) -> None:
             subsample_factor = 1
         else:
             subsample_factor = cfg.subsample_factor
-        colmap_camera, image_list, poses, distort_params_orig = get_camera_images_poses(scene, subsample_factor, cfg.image_type, max_images=200) # WARNING: hardcoded
+        colmap_camera, image_list, poses, distort_params_orig = get_camera_images_poses(scene, subsample_factor, cfg.image_type)
         if cfg.get('filter_images'):
             keep_img_ndx = [i for i, img_name in enumerate(image_list) if img_name in cfg.filter_images]
             image_list = [image_list[i] for i in keep_img_ndx]
@@ -210,7 +210,7 @@ def main(cfg : DictConfig) -> None:
             continue
 
         # go through list of images
-        image_list = sorted(image_list)
+#         image_list = sorted(image_list)
         
         for image_ndx, image_name in enumerate(tqdm(image_list, desc='image', leave=False)):
             if cfg.get('filter_images') and image_name not in cfg.filter_images:
